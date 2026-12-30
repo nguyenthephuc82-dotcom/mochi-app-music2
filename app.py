@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import time
@@ -103,7 +104,7 @@ def try_piped_video(video_id: str):
 def try_soundcloud_fallback(title: str, artist: str, duration: int):
     q = f"{title} {artist}".strip()
     ydl_opts = {
-        "format": "bestaudio[protocol^=http]/bestaudio/best",
+        "format": "bestaudio[protocol=https][ext=mp3]/bestaudio[protocol=http][ext=mp3]/http_mp3_128_url/bestaudio/best",
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
@@ -242,6 +243,31 @@ async def stream_audio(k: str = "", v: str = "", request: Request = None):
         raise HTTPException(status_code=404, detail="Stream expired or not found")
 
     audio_url, mime, _ = cached
+
+    # If upstream is an HLS .m3u8 playlist (common on SoundCloud), pipe through ffmpeg into pure MP3!
+    if ".m3u8" in audio_url or "hls" in audio_url.lower():
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-i", audio_url,
+            "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        async def ffmpeg_iter():
+            try:
+                while True:
+                    chunk = await proc.stdout.read(32768)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                await proc.wait()
+        return StreamingResponse(ffmpeg_iter(), media_type="audio/mpeg")
+
     headers = {"User-Agent": "Mozilla/5.0"}
     range_hdr = request.headers.get("range") if request else None
     if range_hdr:
