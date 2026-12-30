@@ -54,6 +54,12 @@ def extract_audio_url(video_id: str):
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "ios", "tv_embedded", "android"],
+                "skip": ["hls", "dash"]
+            }
+        }
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(f"https://music.youtube.com/watch?v={video_id}", download=False)
